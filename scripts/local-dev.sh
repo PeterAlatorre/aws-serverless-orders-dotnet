@@ -5,6 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 COMPOSE_FILE="$ROOT_DIR/infrastructure/local/compose.yaml"
 REGION="${LOCAL_AWS_REGION:-us-east-1}"
 TABLE="${TABLE_NAME:-Orders}"
+OUTBOX_TABLE="${OUTBOX_TABLE_NAME:-OrdersOutbox}"
 ENDPOINT="http://127.0.0.1:8000"
 LOCAL_ENV=(
   env -i
@@ -44,13 +45,15 @@ if [[ "$ready" != 1 ]]; then
   exit 1
 fi
 
-if ! run_local_aws dynamodb describe-table --table-name "$TABLE" >/dev/null 2>&1; then
-  run_local_aws dynamodb create-table \
-    --table-name "$TABLE" \
-    --attribute-definitions AttributeName=id,AttributeType=S \
-    --key-schema AttributeName=id,KeyType=HASH \
-    --billing-mode PAY_PER_REQUEST >/dev/null
-fi
+for table in "$TABLE" "$OUTBOX_TABLE"; do
+  if ! run_local_aws dynamodb describe-table --table-name "$table" >/dev/null 2>&1; then
+    run_local_aws dynamodb create-table \
+      --table-name "$table" \
+      --attribute-definitions AttributeName=id,AttributeType=S \
+      --key-schema AttributeName=id,KeyType=HASH \
+      --billing-mode PAY_PER_REQUEST >/dev/null
+  fi
+done
 
 echo "DynamoDB Local is ready at $ENDPOINT (table: $TABLE)"
 echo "Starting SAM API at http://127.0.0.1:${SAM_LOCAL_PORT:-3000}"
@@ -59,4 +62,4 @@ exec "${LOCAL_ENV[@]}" sam local start-api \
   --host 127.0.0.1 \
   --port "${SAM_LOCAL_PORT:-3000}" \
   --docker-network orders-local \
-  --parameter-overrides "DynamoDbServiceUrl=http://dynamodb:8000" "TableName=$TABLE"
+  --parameter-overrides "DynamoDbServiceUrl=http://dynamodb:8000" "TableName=$TABLE" "OutboxTableName=$OUTBOX_TABLE"
