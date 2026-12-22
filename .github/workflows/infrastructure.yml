@@ -1,5 +1,8 @@
 name: Infrastructure validation
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     paths:
