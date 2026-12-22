@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: .NET 10 orders API backed by DynamoDB
+
+Parameters:
+  TableName:
+    Type: String
+    Default: Orders
+  DynamoDbServiceUrl:
+    Type: String
+    Default: ''
+    Description: Optional DynamoDB endpoint override for local development
+
+Globals:
+  Function:
+    Runtime: dotnet10
+    Timeout: 15
+    MemorySize: 512
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref TableName
+        DYNAMODB_SERVICE_URL: !Ref DynamoDbServiceUrl
+
+Resources:
+  OrdersApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      StageName: '$default'
+      Auth:
+        EnableIamAuthorizer: true
+
+  OrdersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Orders.Api/
+      Handler: Orders.Api::Orders.Api.Function::Handler
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:GetItem
+                - dynamodb:PutItem
+              Resource: !GetAtt OrdersTable.Arn
+      Events:
+        CreateOrder:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrdersApi
+            Path: /orders
+            Method: POST
+            Auth:
+              Authorizer: AWS_IAM
+        GetOrder:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref OrdersApi
+            Path: /orders/{id}
+            Method: GET
+            Auth:
+              Authorizer: AWS_IAM
+
+  OrdersTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref TableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+Outputs:
+  OrdersApiUrl:
+    Description: Base URL for the orders HTTP API
+    Value: !Sub 'https://${OrdersApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/'
+  OrdersTableName:
+    Description: DynamoDB table used by the orders API
+    Value: !Ref OrdersTable
