@@ -60,6 +60,6 @@ docker compose -f infrastructure/local/compose.yaml down -v
 
 ## Verification
 
-Locally verified: .NET build, 15 tests including concurrent conditional writes against DynamoDB Local, `sam validate --lint`, `sam build`, and the local smoke test including concurrent retries. The workflow in `.github/workflows` builds and tests without AWS credentials; no CI run has been verified here.
+The [CI workflow](.github/workflows/infrastructure.yml) validates and builds the SAM template, runs unit and integration tests against DynamoDB Local, and exercises the HTTP routes through SAM local. Tests run with synthetic data and without real AWS credentials. See [GitHub Actions](https://github.com/PeterAlatorre/aws-serverless-orders-dotnet/actions/workflows/infrastructure.yml) for results.
 
 Not verified on AWS: deployment, API Gateway IAM authorization, the managed Lambda `dotnet10` runtime, or a managed DynamoDB table. No AWS resources were created for this demo.
