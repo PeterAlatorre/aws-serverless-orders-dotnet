@@ -4,28 +4,41 @@ using Amazon.DynamoDBv2.Model;
 
 namespace Orders.Api;
 
-public sealed class DynamoOrderStore(IAmazonDynamoDB dynamo, string tableName) : IOrderStore
+public sealed class DynamoOrderStore(IAmazonDynamoDB dynamo, string tableName, string outboxTableName) : IOrderStore
 {
     public async Task<bool> TryCreateAsync(Order order)
     {
         try
         {
-            await dynamo.PutItemAsync(new PutItemRequest
+            await dynamo.TransactWriteItemsAsync(new TransactWriteItemsRequest
             {
-                TableName = tableName,
-                ConditionExpression = "attribute_not_exists(id)",
-                Item = new Dictionary<string, AttributeValue>
-                {
-                    ["id"] = new() { S = order.Id },
-                    ["customerName"] = new() { S = order.CustomerName },
-                    ["product"] = new() { S = order.Product },
-                    ["quantity"] = new() { N = order.Quantity.ToString(CultureInfo.InvariantCulture) },
-                    ["createdAt"] = new() { S = order.CreatedAt.ToString("O", CultureInfo.InvariantCulture) }
-                }
+                TransactItems =
+                [
+                    new() { Put = new Put
+                    {
+                        TableName = tableName,
+                        ConditionExpression = "attribute_not_exists(id)",
+                        Item = new Dictionary<string, AttributeValue>
+                        {
+                            ["id"] = new() { S = order.Id },
+                            ["customerName"] = new() { S = order.CustomerName },
+                            ["product"] = new() { S = order.Product },
+                            ["quantity"] = new() { N = order.Quantity.ToString(CultureInfo.InvariantCulture) },
+                            ["createdAt"] = new() { S = order.CreatedAt.ToString("O", CultureInfo.InvariantCulture) }
+                        }
+                    } },
+                    new() { Put = new Put
+                    {
+                        TableName = outboxTableName,
+                        ConditionExpression = "attribute_not_exists(id)",
+                        Item = new Dictionary<string, AttributeValue> { ["id"] = new() { S = order.Id } }
+                    } }
+                ]
             });
             return true;
         }
-        catch (ConditionalCheckFailedException)
+        catch (TransactionCanceledException e) when (e.CancellationReasons is { Count: > 0 } &&
+                                                      e.CancellationReasons[0].Code == "ConditionalCheckFailed")
         {
             return false;
         }

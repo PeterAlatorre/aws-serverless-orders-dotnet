@@ -6,6 +6,9 @@ Parameters:
   TableName:
     Type: String
     Default: Orders
+  OutboxTableName:
+    Type: String
+    Default: OrdersOutbox
   DynamoDbServiceUrl:
     Type: String
     Default: ''
@@ -19,6 +22,7 @@ Globals:
     Environment:
       Variables:
         TABLE_NAME: !Ref TableName
+        OUTBOX_TABLE_NAME: !Ref OutboxTableName
         DYNAMODB_SERVICE_URL: !Ref DynamoDbServiceUrl
 
 Resources:
@@ -37,10 +41,13 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
-              Action:
-                - dynamodb:GetItem
-                - dynamodb:PutItem
+              Action: dynamodb:GetItem
               Resource: !GetAtt OrdersTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource:
+                - !GetAtt OrdersTable.Arn
+                - !GetAtt OutboxTable.Arn
       Events:
         CreateOrder:
           Type: HttpApi
@@ -71,6 +78,92 @@ Resources:
         - AttributeName: id
           KeyType: HASH
 
+  OutboxTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Ref OutboxTableName
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  ProjectionTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: id
+          AttributeType: S
+      KeySchema:
+        - AttributeName: id
+          KeyType: HASH
+
+  OrdersDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  OrdersQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 120
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt OrdersDeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  OutboxPublisherFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Orders.Api/
+      Handler: Orders.Api::Orders.Api.OutboxPublisher::Handler
+      Timeout: 60
+      ReservedConcurrentExecutions: 1
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref OrdersQueue
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - dynamodb:Scan
+                - dynamodb:DeleteItem
+              Resource: !GetAtt OutboxTable.Arn
+            - Effect: Allow
+              Action: sqs:SendMessage
+              Resource: !GetAtt OrdersQueue.Arn
+      Events:
+        PublishOutbox:
+          Type: Schedule
+          Properties:
+            Schedule: rate(1 minute)
+
+  OrderConsumerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/Orders.Api/
+      Handler: Orders.Api::Orders.Api.OrderConsumer::Handler
+      Environment:
+        Variables:
+          PROJECTION_TABLE_NAME: !Ref ProjectionTable
+      Policies:
+        - SQSPollerPolicy:
+            QueueName: !GetAtt OrdersQueue.QueueName
+        - Statement:
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt ProjectionTable.Arn
+      Events:
+        Orders:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt OrdersQueue.Arn
+            BatchSize: 10
+            FunctionResponseTypes:
+              - ReportBatchItemFailures
+
 Outputs:
   OrdersApiUrl:
     Description: Base URL for the orders HTTP API
@@ -78,3 +171,9 @@ Outputs:
   OrdersTableName:
     Description: DynamoDB table used by the orders API
     Value: !Ref OrdersTable
+  OrdersQueueUrl:
+    Value: !Ref OrdersQueue
+  OrdersDeadLetterQueueUrl:
+    Value: !Ref OrdersDeadLetterQueue
+  ProjectionTableName:
+    Value: !Ref ProjectionTable

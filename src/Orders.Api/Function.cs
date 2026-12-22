@@ -28,11 +28,17 @@ public sealed class Function
     {
         var table = Environment.GetEnvironmentVariable("TABLE_NAME")
             ?? throw new InvalidOperationException("TABLE_NAME must be set.");
+        var outbox = Environment.GetEnvironmentVariable("OUTBOX_TABLE_NAME")
+            ?? throw new InvalidOperationException("OUTBOX_TABLE_NAME must be set.");
+        return new DynamoOrderStore(CreateDynamo(), table, outbox);
+    }
+
+    internal static IAmazonDynamoDB CreateDynamo()
+    {
         var endpoint = Environment.GetEnvironmentVariable("DYNAMODB_SERVICE_URL");
-        var dynamo = string.IsNullOrEmpty(endpoint)
+        return string.IsNullOrEmpty(endpoint)
             ? new AmazonDynamoDBClient()
             : new AmazonDynamoDBClient(new AmazonDynamoDBConfig { ServiceURL = endpoint });
-        return new DynamoOrderStore(dynamo, table);
     }
 
     public async Task<APIGatewayHttpApiV2ProxyResponse> Handler(APIGatewayHttpApiV2ProxyRequest request)
