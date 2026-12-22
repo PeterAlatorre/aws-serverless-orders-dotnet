@@ -8,39 +8,51 @@ public sealed class DynamoOrderStore(IAmazonDynamoDB dynamo, string tableName, s
 {
     public async Task<bool> TryCreateAsync(Order order)
     {
-        try
+        var request = new TransactWriteItemsRequest
         {
-            await dynamo.TransactWriteItemsAsync(new TransactWriteItemsRequest
+            TransactItems =
+            [
+                new() { Put = new Put
+                {
+                    TableName = tableName,
+                    ConditionExpression = "attribute_not_exists(id)",
+                    Item = new Dictionary<string, AttributeValue>
+                    {
+                        ["id"] = new() { S = order.Id },
+                        ["customerName"] = new() { S = order.CustomerName },
+                        ["product"] = new() { S = order.Product },
+                        ["quantity"] = new() { N = order.Quantity.ToString(CultureInfo.InvariantCulture) },
+                        ["createdAt"] = new() { S = order.CreatedAt.ToString("O", CultureInfo.InvariantCulture) }
+                    }
+                } },
+                new() { Put = new Put
+                {
+                    TableName = outboxTableName,
+                    ConditionExpression = "attribute_not_exists(id)",
+                    Item = new Dictionary<string, AttributeValue> { ["id"] = new() { S = order.Id } }
+                } }
+            ]
+        };
+
+        const int maxAttempts = 3;
+        for (var attempt = 1; ; attempt++)
+        {
+            try
             {
-                TransactItems =
-                [
-                    new() { Put = new Put
-                    {
-                        TableName = tableName,
-                        ConditionExpression = "attribute_not_exists(id)",
-                        Item = new Dictionary<string, AttributeValue>
-                        {
-                            ["id"] = new() { S = order.Id },
-                            ["customerName"] = new() { S = order.CustomerName },
-                            ["product"] = new() { S = order.Product },
-                            ["quantity"] = new() { N = order.Quantity.ToString(CultureInfo.InvariantCulture) },
-                            ["createdAt"] = new() { S = order.CreatedAt.ToString("O", CultureInfo.InvariantCulture) }
-                        }
-                    } },
-                    new() { Put = new Put
-                    {
-                        TableName = outboxTableName,
-                        ConditionExpression = "attribute_not_exists(id)",
-                        Item = new Dictionary<string, AttributeValue> { ["id"] = new() { S = order.Id } }
-                    } }
-                ]
-            });
-            return true;
-        }
-        catch (TransactionCanceledException e) when (e.CancellationReasons is { Count: > 0 } &&
-                                                      e.CancellationReasons[0].Code == "ConditionalCheckFailed")
-        {
-            return false;
+                await dynamo.TransactWriteItemsAsync(request);
+                return true;
+            }
+            catch (TransactionCanceledException ex) when (ex.CancellationReasons is { Count: > 0 }
+                && ex.CancellationReasons[0].Code == "ConditionalCheckFailed")
+            {
+                return false;
+            }
+            catch (TransactionCanceledException ex) when (attempt < maxAttempts
+                && ex.CancellationReasons?.Any(reason => reason.Code == "TransactionConflict") == true)
+            {
+                // Give competing writers time to commit before the next conditional write.
+                await Task.Delay(TimeSpan.FromMilliseconds(Random.Shared.Next(15, 41) * attempt));
+            }
         }
     }
 

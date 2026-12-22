@@ -22,7 +22,7 @@ The JSON body is limited to 16 KiB. `customerName` and `product` must each be no
 | `GET /orders/{id}` found / not found | 200 / 404 |
 | Unexpected storage error | 500 |
 
-JSON property order and whitespace do not affect replay comparison; string values are compared exactly. The ID is the lowercase SHA-256 digest of the key. A DynamoDB transaction conditionally creates both the order and its outbox entry only if that ID does not exist. A failed order condition is followed by a strongly consistent read to return the winner or report a conflict. Thus concurrent attempts, including attempts with different payloads, cannot create two records for one key. No expiration or deletion is implemented: a key remains bound to its order while the record exists.
+JSON property order and whitespace do not affect replay comparison; string values are compared exactly. The ID is the lowercase SHA-256 digest of the key. A DynamoDB transaction conditionally creates both the order and its outbox entry only if that ID does not exist. Transient transaction conflicts get up to two retries with jitter. A failed order condition is followed by a strongly consistent read to return the winner or report a conflict. Thus concurrent attempts, including attempts with different payloads, cannot create two records for one key. No expiration or deletion is implemented: a key remains bound to its order while the record exists.
 
 The ID is not a secret and can be derived from a known key. Do not put sensitive data in keys. IAM authentication here does **not** isolate individual callers or provide per-user ownership; all authorized callers share the same key space and can read orders by ID. This is a demo, not a multi-tenant production design.
 
